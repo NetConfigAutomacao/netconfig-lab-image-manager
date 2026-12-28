@@ -33,6 +33,9 @@ document.addEventListener('DOMContentLoaded', function () {
   var allLabs = [];
   // Cache de status por caminho do lab: { running, total } ou { error: true }.
   var statusCache = {};
+  // Selo atual de cada lab (o render recria os elementos) e labs com consulta em andamento.
+  var badgeByPath = {};
+  var inFlight = {};
 
   function baseDir() { return (dirInput && dirInput.value) ? dirInput.value.trim() : '/opt/unetlab/labs'; }
 
@@ -54,37 +57,56 @@ document.addEventListener('DOMContentLoaded', function () {
   }
 
   // Consulta o status de um lab e atualiza cache + selo. cb(err) opcional.
-  function fetchLabStatus(lab, badge, cb) {
+  function fetchLabStatus(lab, cb) {
+    var path = lab.path;
+    if (inFlight[path]) { if (cb) cb(); return; }
+    inFlight[path] = true;
     var creds = getCommonCreds();
     var fd = new FormData();
     fd.append('eve_ip', creds.eve_ip); fd.append('eve_user', creds.eve_user); fd.append('eve_pass', creds.eve_pass);
     fd.append('path', lab.path);
-    applyBadge(badge, null); // estado "verificando…"
+    if (badgeByPath[path]) applyBadge(badgeByPath[path], null); // estado "verificando…"
+    function done(st) {
+      delete inFlight[path];
+      statusCache[path] = st;
+      if (badgeByPath[path]) applyBadge(badgeByPath[path], st);
+      updateCount();
+      if (cb) cb();
+    }
     var xs = new XMLHttpRequest(); xs.open('POST', '/api/unl/running', true);
     xs.setRequestHeader('X-Requested-With', 'XMLHttpRequest'); setLangHeader(xs);
     xs.onreadystatechange = function () {
       if (xs.readyState !== 4) return;
       var r = null; try { r = JSON.parse(xs.responseText || '{}'); } catch (e2) { r = null; }
-      if (!r || r.success === false) { statusCache[lab.path] = { error: true }; }
-      else { statusCache[lab.path] = { running: r.running_count || 0, total: r.total || 0 }; }
-      applyBadge(badge, statusCache[lab.path]);
-      updateCount();
-      if (cb) cb();
+      if (!r || r.success === false) done({ error: true });
+      else done({ running: r.running_count || 0, total: r.total || 0 });
     };
-    xs.onerror = function () { statusCache[lab.path] = { error: true }; applyBadge(badge, statusCache[lab.path]); updateCount(); if (cb) cb(); };
+    xs.onerror = function () { done({ error: true }); };
     xs.send(fd);
   }
 
   // Dispara a busca de status para os labs ainda sem resultado, com concorrência limitada.
+  // Fila única: re-renders (ex.: digitar no filtro) só acrescentam labs que ainda
+  // não estão na fila nem em consulta, sem abrir novos workers.
+  var statusQueue = [];
+  var queued = {};
+  var workers = 0;
+  var MAX_WORKERS = 4;
   function autoStatus(pending) {
-    var queue = pending.slice();
-    var MAX = 4;
+    pending.forEach(function (lab) {
+      if (!queued[lab.path] && !inFlight[lab.path] && !statusCache[lab.path]) {
+        queued[lab.path] = true;
+        statusQueue.push(lab);
+      }
+    });
     function next() {
-      var item = queue.shift();
-      if (!item) return;
-      fetchLabStatus(item.lab, item.badge, next);
+      var lab = statusQueue.shift();
+      if (!lab) { workers--; return; }
+      delete queued[lab.path];
+      if (statusCache[lab.path]) { next(); return; }
+      fetchLabStatus(lab, next);
     }
-    for (var i = 0; i < MAX; i++) next();
+    while (workers < MAX_WORKERS && statusQueue.length) { workers++; next(); }
   }
 
   // Atualiza o contador com o total de labs e quantos estão rodando (quando conhecido).
@@ -103,6 +125,7 @@ document.addEventListener('DOMContentLoaded', function () {
     var arr = q ? allLabs.filter(function (l) { return (l.path || '').toLowerCase().indexOf(q) !== -1; }) : allLabs;
     listEl.innerHTML = '';
     var pending = [];
+    badgeByPath = {};
     if (!arr.length) {
       var e = document.createElement('div'); e.className = 'images-empty'; e.textContent = t('ui.eveLabs.none'); listEl.appendChild(e);
     } else {
@@ -118,15 +141,17 @@ document.addEventListener('DOMContentLoaded', function () {
         var nameRow = document.createElement('div'); nameRow.style.cssText = 'display:flex;align-items:center;gap:8px'; nameRow.appendChild(name); nameRow.appendChild(statusBadge);
         var left = document.createElement('div'); left.style.cssText = 'display:flex;flex-direction:column;min-width:0'; left.appendChild(nameRow); left.appendChild(sub);
         // Selo inicial: usa o cache se já conhecido; senão entra na fila de auto-status.
+        badgeByPath[lab.path] = statusBadge;
         if (statusCache[lab.path]) { applyBadge(statusBadge, statusCache[lab.path]); }
-        else { pending.push({ lab: lab, badge: statusBadge }); }
+        else if (inFlight[lab.path]) { applyBadge(statusBadge, null); }
+        else { pending.push(lab); }
         var statusBtn = document.createElement('button'); statusBtn.type = 'button'; statusBtn.className = 'btn-secondary';
         statusBtn.style.cssText = 'padding:2px 10px;font-size:11px'; statusBtn.textContent = t('ui.eveLabs.statusBtn');
         statusBtn.title = t('ui.eveLabs.statusBtn');
         statusBtn.addEventListener('click', function (e) {
           e.stopPropagation();
           statusBtn.disabled = true;
-          fetchLabStatus(lab, statusBadge, function () { statusBtn.disabled = false; });
+          fetchLabStatus(lab, function () { statusBtn.disabled = false; });
         });
         var toggle = document.createElement('button'); toggle.type = 'button'; toggle.className = 'btn-secondary';
         toggle.style.cssText = 'padding:2px 10px;font-size:11px'; toggle.textContent = '+';
@@ -168,6 +193,7 @@ document.addEventListener('DOMContentLoaded', function () {
       if (r.missing_dir) { listEl.innerHTML = ''; showMessage('error', r.message || t('ui.eveLabs.fail')); allLabs = []; render(); return; }
       allLabs = r.labs || [];
       statusCache = {}; // lista nova → status fresco (auto-buscado no render)
+      statusQueue.length = 0; queued = {};
       render();
     };
     x.onerror = function () { listEl.innerHTML = ''; showMessage('error', t('msg.networkError')); };

@@ -135,7 +135,7 @@ No fim do `make` a senha de acesso é impressa (e fica salva em `./.env`, que n�
 
 ```bash
 make password         # mostra a senha de acesso atual
-make regen-password   # gera nova senha e reinicia a API
+make regen-password   # gera nova senha e novo segredo de sessão (derruba as sessões) e reinicia a API
 make open-mode        # desativa a autenticação (modo aberto)
 make logs             # acompanha os logs
 make down             # para o projeto
@@ -149,11 +149,13 @@ A aplicação não tem autenticação por padrão (modo aberto) e exibe um aviso
 ```yaml
 environment:
   - APP_PASSWORD=uma-senha-forte
-  # - APP_SECRET_KEY=segredo-de-sessao-estavel   # opcional
+  - APP_SECRET_KEY=valor-aleatorio                 # ex.: openssl rand -hex 32
   # - APP_COOKIE_SECURE=1                          # quando atrás de HTTPS
 ```
 
 Com `APP_PASSWORD` definida, a aplicação passa a exigir **login por sessão**, valida **CSRF** em todas as requisições que alteram estado e envia cabeçalhos de segurança. Recomenda-se fortemente definir `APP_PASSWORD` antes de expor a aplicação fora de uma rede confiável.
+
+Defina também `APP_SECRET_KEY` com um valor aleatório: é a chave que assina o cookie de sessão. Sem ela, a chave é derivada de `APP_PASSWORD`, e quem obtiver um cookie válido pode tentar adivinhar a senha offline (a API registra um aviso na inicialização). Trocar `APP_SECRET_KEY` invalida todas as sessões; o `make regen-password` troca as duas.
 
 ---
 
@@ -207,7 +209,7 @@ make
 ```bash
 make              # bring up the whole project (default)
 make password     # show the current access password
-make regen-password  # generate a new password and restart the API
+make regen-password  # generate a new password and session secret (logs everyone out) and restart the API
 make open-mode    # disable authentication (open mode)
 make logs         # follow logs
 make down         # stop the project
@@ -221,11 +223,13 @@ By default the app has no authentication (open mode) and shows a warning in the 
 ```yaml
 environment:
   - APP_PASSWORD=a-strong-password
-  # - APP_SECRET_KEY=stable-session-secret   # optional
+  - APP_SECRET_KEY=random-value              # e.g. openssl rand -hex 32
   # - APP_COOKIE_SECURE=1                      # when behind HTTPS
 ```
 
 With `APP_PASSWORD` set, the app requires **session login**, validates **CSRF** on every state-changing request, and sends security headers. Setting `APP_PASSWORD` is strongly recommended before exposing the app outside a trusted network.
+
+Also set `APP_SECRET_KEY` to a random value: it is the key that signs the session cookie. Without it, the key is derived from `APP_PASSWORD`, and anyone holding a valid cookie can try to guess the password offline (the API logs a warning at startup). Changing `APP_SECRET_KEY` invalidates every session; `make regen-password` rotates both.
 
 ### Video tutorial
 
@@ -343,14 +347,14 @@ make
 
 `make` genera una contraseña de acceso aleatoria, construye y arranca todos los servicios (web + api + ishare2). Al final imprime la **URL** y la **contraseña** (también guardada en `./.env`). Abre `http://<ip-de-la-vm>:8080` e inicia sesión con esa contraseña.
 
-> Sin `make`, puedes usar `docker compose up -d --build` — en ese caso la app arranca en "modo abierto" (sin autenticación). Para activar el login, define `APP_PASSWORD` en el servicio `api` del `docker-compose.yml` (o en el archivo `.env`).
+> Sin `make`, puedes usar `docker compose up -d --build` — en ese caso la app arranca en "modo abierto" (sin autenticación). Para activar el login, define `APP_PASSWORD` y `APP_SECRET_KEY` (un valor aleatorio, p. ej. `openssl rand -hex 32`) en el servicio `api` del `docker-compose.yml` (o en el archivo `.env`).
 
 #### Objetivos útiles del Makefile
 
 ```bash
 make              # levanta todo el proyecto (por defecto)
 make password     # muestra la contraseña actual
-make regen-password  # genera una nueva contraseña y reinicia la API
+make regen-password  # genera nueva contraseña y nuevo secreto de sesión (cierra todas las sesiones) y reinicia la API
 make open-mode    # desactiva la autenticación (modo abierto)
 make logs         # sigue los logs
 make down         # detiene el proyecto

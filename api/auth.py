@@ -24,12 +24,15 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import threading
 import time
 
 from flask import jsonify, request, session
+
+log = logging.getLogger(__name__)
 
 # Caminhos liberados sem autenticação (o Nginx remove o prefixo /api).
 _PUBLIC_PATHS = {"/health", "/version", "/update", "/auth/login", "/auth/status", "/auth/logout"}
@@ -40,6 +43,7 @@ _LOGIN_ATTEMPTS: dict[str, list[float]] = {}
 _LOGIN_LOCK = threading.Lock()
 _MAX_ATTEMPTS = 8
 _WINDOW_SECONDS = 300
+_PBKDF2_ITERATIONS = 600_000
 
 
 def app_password() -> str:
@@ -58,8 +62,25 @@ def session_secret() -> str:
         return env
     pw = app_password()
     if pw:
-        return hashlib.sha256(("ncf-secret:" + pw).encode("utf-8")).hexdigest()
+        # Fallback: deriva de APP_PASSWORD com PBKDF2 para encarecer a busca
+        # offline da senha a partir de um cookie de sessão assinado. O salt é
+        # fixo para o segredo ser estável sem estado; o certo é definir
+        # APP_SECRET_KEY (ver warn_if_derived_secret).
+        return hashlib.pbkdf2_hmac(
+            "sha256", pw.encode("utf-8"), b"ncf-session-secret-v2", _PBKDF2_ITERATIONS
+        ).hex()
     return secrets.token_hex(32)
+
+
+def warn_if_derived_secret() -> bool:
+    """Avisa quando o login está ativo mas o segredo de sessão vem de APP_PASSWORD."""
+    if auth_enabled() and not (os.environ.get("APP_SECRET_KEY") or "").strip():
+        log.warning(
+            "APP_SECRET_KEY não definida: segredo de sessão derivado de APP_PASSWORD. "
+            "Defina APP_SECRET_KEY com um valor aleatório (ex.: `openssl rand -hex 32`)."
+        )
+        return True
+    return False
 
 
 def _check_password(candidate: str) -> bool:
@@ -96,6 +117,7 @@ def _is_authed() -> bool:
 
 def register_security(app) -> None:
     """Instala login/logout/status, o guard before_request e os headers."""
+    warn_if_derived_secret()
     app.secret_key = session_secret()
     app.config.update(
         SESSION_COOKIE_HTTPONLY=True,

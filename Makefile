@@ -86,13 +86,17 @@ password: ## Mostra a senha de acesso atual
 	else echo "[make] .env não existe ainda. Rode 'make up'."; fi
 
 .PHONY: regen-password
-regen-password: ## Gera uma nova senha aleatória e reinicia a API
+regen-password: ## Gera nova senha e novo segredo de sessão (derruba as sessões) e reinicia a API
 	@if [ ! -f $(ENV_FILE) ]; then echo "[make] rode 'make up' primeiro."; exit 1; fi
-	@PW="$(call randval)"; \
+	@PW="$(call randval)"; SK="$(call randval)"; \
 	  if grep -q '^APP_PASSWORD=' $(ENV_FILE); then \
 	    sed -i "s|^APP_PASSWORD=.*|APP_PASSWORD=$$PW|" $(ENV_FILE); \
 	  else printf 'APP_PASSWORD=%s\n' "$$PW" >> $(ENV_FILE); fi; \
-	  echo "[make] nova senha: $$PW"
+	  if grep -q '^APP_SECRET_KEY=' $(ENV_FILE); then \
+	    sed -i "s|^APP_SECRET_KEY=.*|APP_SECRET_KEY=$$SK|" $(ENV_FILE); \
+	  else printf 'APP_SECRET_KEY=%s\n' "$$SK" >> $(ENV_FILE); fi; \
+	  echo "[make] nova senha: $$PW"; \
+	  echo "[make] APP_SECRET_KEY renovada: todas as sessões abertas foram invalidadas."
 	@$(COMPOSE) up -d --build api
 	@echo "[make] API reiniciada com a nova senha."
 

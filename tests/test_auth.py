@@ -80,6 +80,43 @@ class TestAuth(unittest.TestCase):
         a3 = _import_auth("pw-456")
         self.assertNotEqual(s1, a3.session_secret())
 
+    def test_derived_secret_uses_pbkdf2(self):
+        import hashlib, os
+        os.environ.pop("APP_SECRET_KEY", None)
+        a = _import_auth("pw-123")
+        expected = hashlib.pbkdf2_hmac(
+            "sha256", b"pw-123", b"ncf-session-secret-v2", a._PBKDF2_ITERATIONS
+        ).hex()
+        self.assertEqual(a.session_secret(), expected)
+        self.assertNotEqual(a.session_secret(), hashlib.sha256(b"ncf-secret:pw-123").hexdigest())
+
+    def test_secret_key_takes_precedence(self):
+        import os
+        os.environ["APP_SECRET_KEY"] = "fixed-key"
+        try:
+            a = _import_auth("pw-123")
+            self.assertEqual(a.session_secret(), "fixed-key")
+        finally:
+            os.environ.pop("APP_SECRET_KEY", None)
+
+    def test_warns_when_secret_derived_from_password(self):
+        import os
+        os.environ.pop("APP_SECRET_KEY", None)
+        a = _import_auth("pw-123")
+        with self.assertLogs(a.log, level="WARNING"):
+            self.assertTrue(a.warn_if_derived_secret())
+
+    def test_no_warning_with_secret_key_or_without_auth(self):
+        import os
+        a = _import_auth(None)
+        self.assertFalse(a.warn_if_derived_secret())
+        os.environ["APP_SECRET_KEY"] = "k" * 64
+        try:
+            a = _import_auth("pw-123")
+            self.assertFalse(a.warn_if_derived_secret())
+        finally:
+            os.environ.pop("APP_SECRET_KEY", None)
+
     def test_rate_limit(self):
         a = _import_auth("x")
         ip = "9.9.9.9"
